@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TouchDesign — Hand Drawing</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #0a0a0a;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      color: #fff;
+    }
+
+    #stage {
+      position: relative;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 0 60px rgba(0,0,0,0.8);
+    }
+
+    /* Video is mirrored so it feels like a mirror */
+    #video {
+      display: block;
+      transform: scaleX(-1);
+    }
+
+    /* Canvas is NOT mirrored — we flip x in JS to match the video */
+    #canvas {
+      position: absolute;
+      top: 0; left: 0;
+      cursor: none;
+    }
+
+    #toolbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 14px;
+      background: rgba(255,255,255,0.07);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 40px;
+      padding: 10px 20px;
+      backdrop-filter: blur(12px);
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .color-btn {
+      width: 26px; height: 26px;
+      border-radius: 50%;
+      border: 3px solid transparent;
+      cursor: pointer;
+      transition: transform .15s, border-color .15s;
+      flex-shrink: 0;
+    }
+    .color-btn:hover  { transform: scale(1.2); }
+    .color-btn.active { border-color: #fff; transform: scale(1.15); }
+
+    .tool-btn {
+      background: rgba(255,255,255,0.12);
+      border: 1px solid rgba(255,255,255,0.18);
+      color: #fff;
+      border-radius: 20px;
+      padding: 5px 14px;
+      font-size: 13px;
+      cursor: pointer;
+      transition: background .15s, box-shadow .15s;
+      white-space: nowrap;
+    }
+    .tool-btn:hover  { background: rgba(255,255,255,0.22); }
+    .tool-btn.active { background: rgba(255,255,255,0.35); }
+
+    #neonBtn.active {
+      background: rgba(0,240,255,0.25);
+      border-color: #00f0ff;
+      box-shadow: 0 0 10px #00f0ff88;
+      color: #00f0ff;
+    }
+    #sketchBtn.active {
+      background: rgba(255,220,100,0.2);
+      border-color: #ffdc64;
+      box-shadow: 0 0 8px #ffdc6466;
+      color: #ffdc64;
+    }
+    #eraserBtn.active {
+      background: rgba(255,80,80,0.25);
+      border-color: #ff5050;
+      box-shadow: 0 0 8px #ff505066;
+      color: #ff8080;
+    }
+
+    .sep { width: 1px; height: 24px; background: rgba(255,255,255,0.2); flex-shrink: 0; }
+
+    #sizeSlider {
+      -webkit-appearance: none;
+      width: 80px; height: 4px;
+      background: rgba(255,255,255,0.25);
+      border-radius: 2px;
+      outline: none;
+    }
+    #sizeSlider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 16px; height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      cursor: pointer;
+    }
+
+    #status {
+      position: fixed;
+      top: 18px; left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,0.55);
+      border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 30px;
+      padding: 6px 18px;
+      font-size: 13px;
+      letter-spacing: .4px;
+      backdrop-filter: blur(8px);
+      pointer-events: none;
+      z-index: 100;
+    }
+
+    #cursor {
+      position: absolute;
+      border-radius: 50%;
+      pointer-events: none;
+      transform: translate(-50%, -50%);
+      z-index: 10;
+      display: none;
+    }
+
+    #hint {
+      position: fixed;
+      bottom: 110px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,0.6);
+      border-radius: 12px;
+      padding: 10px 20px;
+      font-size: 13px;
+      text-align: center;
+      opacity: 1;
+      transition: opacity 1s;
+      pointer-events: none;
+      line-height: 1.7;
+    }
+  </style>
+</head>
+<body>
+
+<div id="status">Loading model…</div>
+
+<div id="stage">
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="canvas"></canvas>
+  <div id="cursor"></div>
+</div>
+
+<div id="toolbar">
+  <div class="color-btn active" data-color="#ffffff" style="background:#ffffff"></div>
+  <div class="color-btn" data-color="#ff4757" style="background:#ff4757"></div>
+  <div class="color-btn" data-color="#ffa502" style="background:#ffa502"></div>
+  <div class="color-btn" data-color="#2ed573" style="background:#2ed573"></div>
+  <div class="color-btn" data-color="#1e90ff" style="background:#1e90ff"></div>
+  <div class="color-btn" data-color="#a29bfe" style="background:#a29bfe"></div>
+  <div class="color-btn" data-color="#fd79a8" style="background:#fd79a8"></div>
+  <div class="sep"></div>
+  <button class="tool-btn" id="neonBtn">Neon</button>
+  <button class="tool-btn" id="sketchBtn">Sketch</button>
+  <div class="sep"></div>
+  <button class="tool-btn" id="eraserBtn">Big Eraser</button>
+  <input type="range" id="sizeSlider" min="2" max="40" value="6" />
+  <div class="sep"></div>
+  <button class="tool-btn" id="clearBtn">Clear</button>
+</div>
+
+<div id="hint">
+  ☝️ Point index finger to draw &nbsp;|&nbsp; Curl finger to stop
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/hand-pose-detection@2.0.1/dist/hand-pose-detection.min.js"></script>
+
+<script>
+const state = {
+  color: '#ffffff',
+  size: 6,
+  mode: 'normal',
+  eraser: false,
+  lastX: null,
+  lastY: null,
+  smoothX: null,
+  smoothY: null,
+  isDrawing: false,
+};
+
+// Higher smooth = more responsive, less smooth. Lower = smoother but laggy.
+const SMOOTH      = 0.6;
+const ERASER_SIZE = 60;
+
+const video    = document.getElementById('video');
+const canvas   = document.getElementById('canvas');
+const ctx      = canvas.getContext('2d');
+const cursorEl = document.getElementById('cursor');
+const statusEl = document.getElementById('status');
+const hintEl   = document.getElementById('hint');
+
+function resizeCanvas() {
+  const W = video.videoWidth  || 640;
+  const H = video.videoHeight || 480;
+  video.width  = W; video.height  = H;
+  canvas.width = W; canvas.height = H;
+  const stage = document.getElementById('stage');
+  stage.style.width  = W + 'px';
+  stage.style.height = H + 'px';
+}
+
+function hexToRgba(hex, alpha) {
+  const r = parseInt(hex.slice(1,3), 16);
+  const g = parseInt(hex.slice(3,5), 16);
+  const b = parseInt(hex.slice(5,7), 16);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function applyStrokeStyle(lw) {
+  ctx.lineWidth = lw;
+  ctx.lineCap   = 'round';
+  ctx.lineJoin  = 'round';
+
+  if (state.eraser) {
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.strokeStyle = 'rgba(0,0,0,1)';
+    ctx.shadowBlur  = 0;
+    return;
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  if (state.mode === 'neon') {
+    ctx.strokeStyle = state.color;
+    ctx.shadowColor = state.color;
+    ctx.shadowBlur  = 20;
+  } else if (state.mode === 'sketch') {
+    ctx.strokeStyle = hexToRgba(state.color, 0.55);
+    ctx.shadowBlur  = 0;
+    ctx.lineWidth   = Math.max(1, lw * 0.5);
+  } else {
+    ctx.strokeStyle = state.color;
+    ctx.shadowBlur  = 0;
+  }
+}
+
+function drawStroke(x, y) {
+  const lw = state.eraser ? ERASER_SIZE : state.size;
+
+  if (state.lastX === null) {
+    state.lastX = x;
+    state.lastY = y;
+    return;
+  }
+
+  applyStrokeStyle(lw);
+
+  if (state.mode === 'sketch' && !state.eraser) {
+    for (let i = 0; i < 3; i++) {
+      const jx = (Math.random() - 0.5) * 2;
+      const jy = (Math.random() - 0.5) * 2;
+      ctx.beginPath();
+      ctx.moveTo(state.lastX + jx, state.lastY + jy);
+      ctx.lineTo(x + jx, y + jy);
+      ctx.stroke();
+    }
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(state.lastX, state.lastY);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  }
+
+  state.lastX = x;
+  state.lastY = y;
+}
+
+function liftPen() {
+  state.lastX = null;
+  state.lastY = null;
+  state.isDrawing = false;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.shadowBlur = 0;
+}
+
+// Only draw when index finger is the ONLY finger extended.
+// All other fingers (middle, ring, pinky) must be curled down.
+function isIndexPointing(kp) {
+  // Index tip clearly above its knuckle = extended
+  const indexUp = kp[8].y < kp[5].y - 25;
+
+  // Middle, ring, pinky tips must be below their own knuckles = curled
+  const middleCurled = kp[12].y > kp[9].y  - 10;
+  const ringCurled   = kp[16].y > kp[13].y - 10;
+  const pinkyCurled  = kp[20].y > kp[17].y - 10;
+
+  return indexUp && middleCurled && ringCurled && pinkyCurled;
+}
+
+function processHands(hands) {
+  if (!hands || hands.length === 0) {
+    liftPen();
+    cursorEl.style.display = 'none';
+    state.smoothX = null;
+    state.smoothY = null;
+    return;
+  }
+
+  const kp = hands[0].keypoints;
+  const W  = canvas.width  || 640;
+  const H  = canvas.height || 480;
+
+  const pointing = isIndexPointing(kp);
+
+  // Raw position from model. Model gets raw (unflipped) video frame.
+  // Flip x in JS so it matches the CSS-mirrored video the user sees.
+  const rawX = W - kp[8].x;
+  const rawY = kp[8].y;
+
+  // EMA smoothing — higher SMOOTH = closer to raw = more responsive
+  if (state.smoothX === null) {
+    state.smoothX = rawX;
+    state.smoothY = rawY;
+  } else {
+    state.smoothX = state.smoothX + SMOOTH * (rawX - state.smoothX);
+    state.smoothY = state.smoothY + SMOOTH * (rawY - state.smoothY);
+  }
+
+  const cx = state.smoothX;
+  const cy = state.smoothY;
+
+  // Update cursor
+  const cursorSize = state.eraser ? ERASER_SIZE + 10 : state.size + 10;
+  cursorEl.style.display = 'block';
+  cursorEl.style.left    = cx + 'px';
+  cursorEl.style.top     = cy + 'px';
+  cursorEl.style.width   = cursorSize + 'px';
+  cursorEl.style.height  = cursorSize + 'px';
+
+  if (!pointing) {
+    cursorEl.style.background = 'rgba(255,255,255,0.15)';
+    cursorEl.style.border     = '2px dashed rgba(255,255,255,0.5)';
+    cursorEl.style.boxShadow  = 'none';
+  } else if (state.eraser) {
+    cursorEl.style.background = 'rgba(255,80,80,0.15)';
+    cursorEl.style.border     = '3px solid rgba(255,80,80,0.9)';
+    cursorEl.style.boxShadow  = '0 0 12px rgba(255,80,80,0.5)';
+  } else if (state.mode === 'neon') {
+    cursorEl.style.background = hexToRgba(state.color, 0.2);
+    cursorEl.style.border     = `2px solid ${state.color}`;
+    cursorEl.style.boxShadow  = `0 0 14px ${state.color}`;
+  } else {
+    cursorEl.style.background = hexToRgba(state.color, 0.4);
+    cursorEl.style.border     = '2px solid rgba(0,0,0,0.4)';
+    cursorEl.style.boxShadow  = 'none';
+  }
+
+  if (pointing) {
+    state.isDrawing = true;
+    drawStroke(cx, cy);
+  } else {
+    liftPen();
+  }
+}
+
+async function init() {
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: 1280, height: 720, facingMode: 'user' },
+      audio: false,
+    });
+  } catch (err) {
+    statusEl.textContent = '⚠️ Camera access denied — check browser permissions';
+    console.error(err);
+    return;
+  }
+
+  video.srcObject = stream;
+  await new Promise(r => video.addEventListener('loadedmetadata', r, { once: true }));
+  resizeCanvas();
+
+  statusEl.textContent = 'Loading hand model…';
+  let detector;
+  try {
+    detector = await handPoseDetection.createDetector(
+      handPoseDetection.SupportedModels.MediaPipeHands,
+      { runtime: 'tfjs', modelType: 'full', maxHands: 1 }
+    );
+  } catch (err) {
+    statusEl.textContent = '⚠️ Failed to load hand model';
+    console.error(err);
+    return;
+  }
+
+  statusEl.textContent = '☝️ Point index finger to draw';
+  setTimeout(() => { hintEl.style.opacity = '0'; }, 5000);
+  setTimeout(() => { hintEl.style.display = 'none'; }, 6200);
+
+  // Pass raw video to model (no flip) — we flip x in JS ourselves
+  async function loop() {
+    if (video.readyState >= 2) {
+      try {
+        const hands = await detector.estimateHands(video, { flipHorizontal: false });
+        processHands(hands);
+      } catch (_) {}
+    }
+    requestAnimationFrame(loop);
+  }
+  loop();
+}
+
+// Toolbar
+function setMode(m) {
+  state.mode = m;
+  document.getElementById('neonBtn').classList.toggle('active',   m === 'neon');
+  document.getElementById('sketchBtn').classList.toggle('active', m === 'sketch');
+}
+
+document.querySelectorAll('.color-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.color-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.color  = btn.dataset.color;
+    state.eraser = false;
+    document.getElementById('eraserBtn').classList.remove('active');
+  });
+});
+
+document.getElementById('neonBtn').addEventListener('click', () => {
+  state.eraser = false;
+  document.getElementById('eraserBtn').classList.remove('active');
+  setMode(state.mode === 'neon' ? 'normal' : 'neon');
+});
+
+document.getElementById('sketchBtn').addEventListener('click', () => {
+  state.eraser = false;
+  document.getElementById('eraserBtn').classList.remove('active');
+  setMode(state.mode === 'sketch' ? 'normal' : 'sketch');
+});
+
+document.getElementById('eraserBtn').addEventListener('click', () => {
+  state.eraser = !state.eraser;
+  document.getElementById('eraserBtn').classList.toggle('active', state.eraser);
+  if (state.eraser) {
+    setMode('normal');
+    document.querySelectorAll('.color-btn').forEach(b => b.classList.remove('active'));
+  }
+});
+
+document.getElementById('sizeSlider').addEventListener('input', e => {
+  state.size = +e.target.value;
+});
+
+document.getElementById('clearBtn').addEventListener('click', () => {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  liftPen();
+});
+
+init();
+</script>
+</body>
+</html>
